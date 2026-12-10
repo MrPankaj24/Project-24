@@ -396,7 +396,7 @@ jobs:
 
       - name: 📝 Generate SELinux Permissive Config
         if: github.event.inputs.ENABLE_SELINUX_PERMISSIVE == 'true'
-        run: |https://raw.githubusercontent.com/MrPankaj24/kernel_patch/refs/heads/main/for_devhunter1/0001-net-tcp-backport-BBRv3-to-android13-5.15-fixed.patch
+        run: |
           cd ${KERNEL_ROOT}
           echo ">>> Generating permissive.config..."
           cat > arch/arm64/configs/permissive.config << 'EOF'
