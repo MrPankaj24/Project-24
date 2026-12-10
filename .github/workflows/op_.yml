@@ -18,6 +18,11 @@ on:
         required: true
         type: string
         default: 'lineage-24.0'
+      KERNEL_SHA:
+        description: 'Kernel Commit SHA (Leave empty for latest)'
+        required: false
+        type: string
+        default: ''
       DEVICE_DEFCONFIG:
         description: 'Target Device Defconfig'
         required: true
@@ -250,9 +255,32 @@ jobs:
 
       - name: 📥 Clone Kernel Source
         run: |
-          mkdir -p ${KERNEL_ROOT}
-          echo ">>> Cloning Kernel Source: ${{ github.event.inputs.KERNEL_BRANCH }}"
-          git clone --depth=1 -b ${{ github.event.inputs.KERNEL_BRANCH }} ${{ github.event.inputs.KERNEL_SOURCE }} ${KERNEL_ROOT}
+          set -euo pipefail
+          KERNEL_SHA="$(echo "${{ github.event.inputs.KERNEL_SHA }}" | xargs)"
+          rm -rf "${KERNEL_ROOT}"
+          mkdir -p "${KERNEL_ROOT}"
+
+          if [ -n "${KERNEL_SHA}" ]; then
+            echo ">>> Checking out pinned Kernel Commit SHA: ${KERNEL_SHA} (from ${{ github.event.inputs.KERNEL_BRANCH }})"
+            git init "${KERNEL_ROOT}"
+            cd "${KERNEL_ROOT}"
+            git remote add origin "${{ github.event.inputs.KERNEL_SOURCE }}"
+            if git fetch --depth=1 origin "${KERNEL_SHA}"; then
+              git checkout --detach FETCH_HEAD
+            else
+              echo ">>> Direct SHA fetch failed (short SHA or unadvertised); fetching branch ${{ github.event.inputs.KERNEL_BRANCH }}..."
+              git fetch origin "${{ github.event.inputs.KERNEL_BRANCH }}"
+              git checkout --detach "${KERNEL_SHA}"
+            fi
+          else
+            echo ">>> Cloning Kernel Source (latest): ${{ github.event.inputs.KERNEL_BRANCH }}"
+            git clone --depth=1 -b "${{ github.event.inputs.KERNEL_BRANCH }}" "${{ github.event.inputs.KERNEL_SOURCE }}" "${KERNEL_ROOT}"
+          fi
+
+          cd "${KERNEL_ROOT}"
+          KERNEL_COMMIT="$(git rev-parse --short HEAD)"
+          echo "KERNEL_COMMIT=${KERNEL_COMMIT}" >> "${GITHUB_ENV}"
+          echo ">>> Checked out commit: $(git log -1 --oneline)"
 
       - name: 🔧 Setup Toolchain (${{ github.event.inputs.toolchain_mode }})
         run: |
@@ -788,7 +816,7 @@ jobs:
           set -euo pipefail
           cd "${KERNEL_ROOT}"
 
-          PATCH_URL="https://raw.githubusercontent.com/MrPankaj24/kernel_patch/refs/heads/main/for_devhunter1/0001-net-tcp-backport-BBRv3-to-android13-5.15-fixed.patch"
+          PATCH_URL="https://raw.githubusercontent.com/WildKernels/kernel_patches/main/common/bbrv3//0001-net-tcp-backport-BBRv3-to-android13-5.15.patch"
           PATCH_FILE="bbrv3.patch"
 
           echo ">>> Downloading BBRv3 patch..."
