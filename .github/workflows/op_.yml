@@ -816,7 +816,7 @@ jobs:
           set -euo pipefail
           cd "${KERNEL_ROOT}"
 
-          PATCH_URL="https://raw.githubusercontent.com/WildKernels/kernel_patches/main/common/bbrv3//0001-net-tcp-backport-BBRv3-to-android13-5.15.patch"
+          PATCH_URL="https://raw.githubusercontent.com/MrPankaj24/kernel_patch/refs/heads/main/for_devhunter1/0001-net-tcp-backport-BBRv3-to-android13-5.15-fixed.patch"
           PATCH_FILE="bbrv3.patch"
 
           echo ">>> Downloading BBRv3 patch..."
