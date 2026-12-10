@@ -575,47 +575,78 @@ jobs:
         id: extract_version
         run: |
           cd ${KERNEL_ROOT}
-          if [ -d "KernelSU" ] && [ -d "KernelSU/.git" ]; then
+          if [ -d "KernelSU" ]; then
             cd KernelSU
-            
-            # Unshallow repository to ensure git rev-list counts the full commit history accurately
-            echo ">>> Unshallowing KernelSU git history for accurate version calculation..."
-            git fetch --unshallow 2>/dev/null || git fetch --depth=99999 2>/dev/null || true
-            
-            TARGET_REF="HEAD"
-            if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1; then
-              TARGET_REF="FETCH_HEAD"
-            fi
-            
-            KSU_GIT_VERSION=$(git rev-list --count "$TARGET_REF" 2>/dev/null || git rev-list --count HEAD 2>/dev/null || echo 0)
-            KSU_GIT_TAG=$(git describe --tags --abbrev=0 "$TARGET_REF" 2>/dev/null || git describe --tags --abbrev=0 HEAD 2>/dev/null || echo "v0.0.1")
-            KSU_COMMIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-            KSU_VERSION=$((30000 + KSU_GIT_VERSION))
-            
-            echo ">>> Injecting Version (Tag: $KSU_GIT_TAG | Numeric Version: $KSU_VERSION) into Kbuild..."
-            
+
+            KBUILD_FILE=""
             if [ -f "kernel/Kbuild" ]; then
-              cd kernel
-              sed -i "s/^KSU_VERSION_FALLBACK := .*/KSU_VERSION_FALLBACK := ${KSU_VERSION}/" Kbuild || true
-              sed -i "s/^KSU_VERSION_TAG_FALLBACK := .*/KSU_VERSION_TAG_FALLBACK := ${KSU_GIT_TAG}/" Kbuild || true
-              cd ..
+              KBUILD_FILE="kernel/Kbuild"
             elif [ -f "Kbuild" ]; then
-              sed -i "s/^KSU_VERSION_FALLBACK := .*/KSU_VERSION_FALLBACK := ${KSU_VERSION}/" Kbuild || true
-              sed -i "s/^KSU_VERSION_TAG_FALLBACK := .*/KSU_VERSION_TAG_FALLBACK := ${KSU_GIT_TAG}/" Kbuild || true
+              KBUILD_FILE="Kbuild"
             fi
-            
-            VERSION_STR="${KSU_GIT_TAG}-${KSU_COMMIT_HASH} (${KSU_VERSION}/5)"
+
+            # Extract UAPI version dynamically from headers (e.g. BakaSU uses 6, older KSU uses 5)
+            KSU_UAPI_VER=$(grep -RhoE 'KERNEL_SU_UAPI_VERSION[[:space:]]*=[[:space:]]*[0-9]+|#define[[:space:]]+KERNEL_SU_UAPI_VERSION[[:space:]]+[0-9]+' uapi/ kernel/ 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)
+            KSU_UAPI_VER=${KSU_UAPI_VER:-5}
+
+            if [ -d ".git" ]; then
+              if [ -f ".git/shallow" ]; then
+                echo ">>> Unshallowing KernelSU git history for accurate version calculation..."
+                git fetch --unshallow --tags 2>/dev/null || git fetch --depth=99999 --tags 2>/dev/null || true
+              fi
+
+              # Always use checked-out HEAD (not FETCH_HEAD, which may point to a different branch)
+              KSU_GIT_VERSION=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+              KSU_GIT_TAG=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || echo "v0.0.1")
+
+              # Match Kbuild short SHA length (e.g. --short=8 in BakaSU)
+              SHA_LEN=""
+              if [ -n "$KBUILD_FILE" ]; then
+                SHA_LEN=$(grep -oE -- '--short=[0-9]+' "$KBUILD_FILE" | head -n1 | cut -d= -f2 || true)
+              fi
+              KSU_COMMIT_HASH=$(git rev-parse --short="${SHA_LEN:-7}" HEAD 2>/dev/null || echo "unknown")
+
+              # Match Kbuild numeric driver version formula (e.g. 30000 + count + 700 in BakaSU)
+              KSU_VERSION=$(python3 -c '
+          import re, sys
+          path, cnt = sys.argv[1], int(sys.argv[2])
+          if path:
+              txt = open(path).read()
+              m = re.search(r"KSU_VERSION\s*:=\s*\$\(shell\s+(?:cd\s+[^;]+;\s*)?expr\s+(.+)\)", txt)
+              if m:
+                  expr = re.sub(r"\$\([^)]+\)", str(cnt), m.group(1).strip())
+                  if re.fullmatch(r"[0-9+\s]+", expr):
+                      print(sum(int(x) for x in expr.split("+")))
+                      sys.exit(0)
+          print(30000 + cnt)
+          ' "$KBUILD_FILE" "$KSU_GIT_VERSION")
+
+              if [ -n "$KBUILD_FILE" ] && grep -q '^KSU_VERSION_FALLBACK :=' "$KBUILD_FILE"; then
+                echo ">>> Injecting Version (Tag: $KSU_GIT_TAG | Numeric Version: $KSU_VERSION) into $KBUILD_FILE..."
+                sed -i "s/^KSU_VERSION_FALLBACK := .*/KSU_VERSION_FALLBACK := ${KSU_VERSION}/" "$KBUILD_FILE" || true
+                sed -i "s/^KSU_VERSION_TAG_FALLBACK := .*/KSU_VERSION_TAG_FALLBACK := ${KSU_GIT_TAG}/" "$KBUILD_FILE" || true
+              fi
+
+              VERSION_STR="${KSU_GIT_TAG}-${KSU_COMMIT_HASH} (${KSU_VERSION}/${KSU_UAPI_VER})"
+
+              if [ "${{ github.event.inputs.KSU_VARIANT }}" == "KSUN_OP" ]; then
+                echo ">>> NUKING .git DIRECTORY FOR KSUN_OP TO FORCE FALLBACK..."
+                rm -rf .git
+              fi
+            elif [ -n "$KBUILD_FILE" ]; then
+              KSU_VERSION=$(grep -E '^KSU_VERSION_FALLBACK[[:space:]]*:=' "$KBUILD_FILE" | awk -F':=' '{print $2}' | xargs || echo "unknown")
+              KSU_GIT_TAG=$(grep -E '^KSU_VERSION_TAG_FALLBACK[[:space:]]*:=' "$KBUILD_FILE" | awk -F':=' '{print $2}' | xargs || echo "unknown")
+              VERSION_STR="${KSU_GIT_TAG} (${KSU_VERSION}/${KSU_UAPI_VER})"
+            else
+              VERSION_STR="N/A"
+            fi
+
             echo "KSU_VERSION_INFO=${VERSION_STR}" >> $GITHUB_ENV
             echo "Extracted Version: ${VERSION_STR}"
-            
-            if [ "${{ github.event.inputs.KSU_VARIANT }}" == "KSUN_OP" ]; then
-              echo ">>> NUKING .git DIRECTORY FOR KSUN_OP TO FORCE FALLBACK..."
-              rm -rf .git
-            fi
             cd ..
           else
             echo "KSU_VERSION_INFO=N/A" >> $GITHUB_ENV
-            echo "No .git folder found or KSU disabled, skipping version extraction."
+            echo "No KernelSU folder found or KSU disabled, skipping version extraction."
           fi
  
       # NEW MOUNT TOGGLE CONDITIONAL
