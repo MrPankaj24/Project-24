@@ -77,8 +77,8 @@ on:
         description: 'SUSFS Commit SHA (Leave empty for latest)'
         required: false
         type: string
-        # default: '2ad297356931ba06b4edc0860f42fdd143b02ffd'
-        default: 'c1d1da42b74771944207ec45aaceff9c57e84985'
+        # default: 'c1d1da42b74771944207ec45aaceff9c57e84985'
+        default: '50603784323cff57fac4bd751429c6b7b88b83dd'
 
       # TOGGLE FOR MOUNT HIDING
       MOUNT_HIDE_MODE:
